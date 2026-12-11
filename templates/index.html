@@ -19,11 +19,26 @@
     button { background: #176343; color: white; border: 0; padding: 12px 18px; border-radius: 8px; font-weight: 700; cursor: pointer; margin-top: 18px; }
     button:hover { background: #104d33; }
     .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .cards-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .cards-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
     .card { border: 1px solid #dfe8e1; border-radius: 10px; padding: 14px; background: #fbfdfb; min-width: 0; }
+    .card-highlight { border: 1px solid #9fd4b5; background: #f2faf5; }
     .big { font-size: 1.5rem; font-weight: 700; margin: 8px 0; overflow-wrap: anywhere; }
     .error { background: #fff1f0; color: #9a251d; padding: 12px; border-radius: 8px; margin-top: 12px; }
     .badge { display: inline-block; background: #e0f3e7; color: #174d37; padding: 5px 9px; border-radius: 20px; font-size: .85rem; font-weight: 700; }
+    .badge-pos { background: #dff5e6; color: #136333; }
+    .badge-neg { background: #fdeaea; color: #9a251d; }
+    .badge-neutral { background: #eef2f0; color: #435249; }
     .badge-weather { display: inline-block; background: #e8f4fd; color: #0c5460; padding: 4px 8px; border-radius: 6px; font-size: .85rem; font-weight: 600; }
+    .preset-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 16px; }
+    .btn-secondary { background: #edf5ef; color: #174d37; border: 1px solid #bdd8c5; padding: 8px 12px; border-radius: 8px; font-size: .88rem; font-weight: 600; margin-top: 0; cursor: pointer; }
+    .btn-secondary:hover { background: #dceee2; }
+    .slider-box { border: 1px solid #dfe8e1; border-radius: 10px; padding: 14px; background: #fbfdfb; }
+    .slider-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    input[type="range"] { padding: 0; border: 0; accent-color: #176343; cursor: pointer; }
+    .param-list { margin: 8px 0 0; padding: 0; list-style: none; font-size: .92rem; line-height: 1.65; }
+    .param-list li { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dashed #e5ece7; padding: 3px 0; }
+    .param-list li:last-child { border-bottom: 0; }
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; }
     th, td { text-align: left; padding: 11px; border-bottom: 1px solid #e4ebe6; }
@@ -31,7 +46,8 @@
     tr.best-row { background: #f0faf3; font-weight: 600; }
     .weather-box { background: #f2f8f5; border: 1px solid #cce5d7; padding: 14px; border-radius: 8px; margin-bottom: 18px; }
     .weather-box-imputed { background: #fdfaf2; border: 1px solid #f2e2be; padding: 14px; border-radius: 8px; margin-bottom: 18px; }
-    @media (max-width: 650px) { body { padding: 12px; } .grid, .cards { grid-template-columns: 1fr; } .panel { padding: 16px; } }
+    @media (max-width: 820px) { .cards-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 650px) { body { padding: 12px; } .grid, .cards, .cards-2, .cards-4 { grid-template-columns: 1fr; } .panel { padding: 16px; } }
   </style>
 </head>
 <body>
@@ -88,6 +104,8 @@
             <input id="area" name="area" type="number" min="0.01" step="any" value="{{ form.area }}" required>
           </div>
         </div>
+        <input type="hidden" id="form-delta-temp" name="delta_temp" value="{{ form.delta_temp }}">
+        <input type="hidden" id="form-delta-rain" name="delta_rain" value="{{ form.delta_rain }}">
         <button type="submit">Predict yield</button>
       </form>
       {% if error %}<div class="error">{{ error }}</div>{% endif %}
@@ -136,6 +154,195 @@
       </div>
       <p class="muted">Estimates powered by machine-learning models trained with automatic historical weather features (temperature and rainfall).</p>
     </section>
+
+    {% if result.best_conditions %}
+    {% set bc = result.best_conditions %}
+    <section class="panel" id="best-conditions-panel">
+      <h2>Best Conditions for Maximum Yield — {{ form.crop }} ({{ form.state }})</h2>
+      <p class="muted">
+        Optimal climate targets found by searching agro-climatic combinations using the trained <strong>{{ result.selected }}</strong> model, paired with crop-specific agronomic soil standards.
+      </p>
+
+      <div class="cards" style="margin-bottom: 16px;">
+        <div class="card card-highlight">
+          <div class="muted">Peak achievable yield</div>
+          <div class="big">{{ "%.3f"|format(bc.optimal_yield) }}</div>
+          <div>tonnes/hectare</div>
+        </div>
+        <div class="card card-highlight">
+          <div class="muted">Peak estimated production</div>
+          <div class="big">{{ "%.2f"|format(bc.optimal_production) }}</div>
+          <div>tonnes for {{ "%.2f"|format(result.area) }} ha</div>
+        </div>
+        <div class="card">
+          <div class="muted">Gain vs. baseline climate</div>
+          <div class="big">
+            {% if bc.potential_gain >= 0 %}+{% endif %}{{ "%.3f"|format(bc.potential_gain) }}
+          </div>
+          <div>
+            <span class="badge {% if bc.potential_gain > 0 %}badge-pos{% elif bc.potential_gain < 0 %}badge-neg{% else %}badge-neutral{% endif %}">
+              {% if bc.potential_gain_pct >= 0 %}+{% endif %}{{ "%.1f"|format(bc.potential_gain_pct) }}% vs. baseline ({{ "%.3f"|format(bc.current_yield) }} t/ha)
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="cards-2">
+        <div class="card">
+          <strong>1. Optimal Temperature Conditions</strong>
+          <span class="badge" style="margin-left: 6px;">ML-Optimized</span>
+          <ul class="param-list">
+            <li><span>Ideal Avg Max Temp</span><strong>{{ bc.temperature.optimal_avg_max_c }} &deg;C</strong></li>
+            <li><span>Ideal Avg Min Temp</span><strong>{{ bc.temperature.optimal_avg_min_c }} &deg;C</strong></li>
+            <li><span>Ideal Mean Temp</span><strong>{{ bc.temperature.optimal_mean_c }} &deg;C</strong></li>
+            <li><span>High-Yield Max Temp Band (&ge;95% peak)</span><strong>{{ bc.temperature.max_temp_range_c }} &deg;C</strong></li>
+            <li><span>High-Yield Min Temp Band (&ge;95% peak)</span><strong>{{ bc.temperature.min_temp_range_c }} &deg;C</strong></li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <strong>2. Optimal Rainfall &amp; Season Conditions</strong>
+          <span class="badge" style="margin-left: 6px;">ML-Optimized</span>
+          <ul class="param-list">
+            <li><span>Ideal Annual Rainfall</span><strong>{{ "%.0f"|format(bc.rainfall.optimal_annual_mm) }} mm/yr</strong></li>
+            <li><span>Monthly Avg Equivalent</span><strong>{{ bc.rainfall.optimal_monthly_mean_mm }} mm/mo</strong></li>
+            <li><span>High-Yield Rainfall Band (&ge;95% peak)</span><strong>{{ bc.rainfall.range_mm }} mm</strong></li>
+            <li><span>Best Performing Season</span><strong>{{ bc.season.best_season }} ({{ "%.3f"|format(bc.season.best_season_yield) }} t/ha)</strong></li>
+            <li>
+              <span>Top Seasons</span>
+              <strong>
+                {% for s in bc.season.season_ranking[:3] %}
+                  {{ s.season }} ({{ "%.2f"|format(s.yield) }}){% if not loop.last %}, {% endif %}
+                {% endfor %}
+              </strong>
+            </li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <strong>3. Optimal Soil Physical &amp; pH Conditions</strong>
+          <span class="badge-weather" style="margin-left: 6px;">Agronomic Reference</span>
+          <ul class="param-list">
+            <li><span>Preferred Soil Type</span><strong>{{ bc.soil.soil_type }}</strong></li>
+            <li><span>Optimal Soil pH Range</span><strong>{{ bc.soil.ph_range }}</strong></li>
+            <li><span>Moisture &amp; Drainage</span><strong>{{ bc.soil.moisture_drainage }}</strong></li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <strong>4. Recommended Soil Nutrients (NPK)</strong>
+          <span class="badge-weather" style="margin-left: 6px;">Agronomic Reference</span>
+          <ul class="param-list">
+            <li><span>Nitrogen (N)</span><strong>{{ bc.soil.nitrogen_kg_ha }} kg/ha</strong></li>
+            <li><span>Phosphorus (P<sub>2</sub>O<sub>5</sub>)</span><strong>{{ bc.soil.phosphorus_kg_ha }} kg/ha</strong></li>
+            <li><span>Potassium (K<sub>2</sub>O)</span><strong>{{ bc.soil.potassium_kg_ha }} kg/ha</strong></li>
+          </ul>
+          <p class="muted" style="margin: 8px 0 0;">{{ bc.soil.notes }}</p>
+        </div>
+      </div>
+
+      <div style="margin-top: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px;">
+        <button
+          type="button"
+          class="btn-secondary"
+          id="apply-optimal-btn"
+          data-delta-temp="{{ bc.recommended_what_if.delta_temp_c }}"
+          data-delta-rain="{{ bc.recommended_what_if.delta_rain_pct }}"
+        >
+          Apply Optimal Climate to What-If Tool ({{ "%+.1f"|format(bc.recommended_what_if.delta_temp_c) }}&deg;C, {{ "%+.0f"|format(bc.recommended_what_if.delta_rain_pct) }}% rain)
+        </button>
+        <span class="muted">
+          Note: Temperature, rainfall, and season optima come directly from the ML model; soil parameters are crop-specific agronomic guidelines (soil columns are not in the historical weather-crop training CSV).
+        </span>
+      </div>
+    </section>
+    {% endif %}
+
+    {% if result.what_if %}
+    {% set wi = result.what_if %}
+    <section class="panel" id="climate-what-if-panel">
+      <h2>Climate What-If Tool — Rainfall &amp; Temperature Scenario Simulator</h2>
+      <p class="muted">
+        Adjust temperature (&Delta;T) and annual rainfall (&Delta;R) relative to the
+        {% if result.baseline_source == "historical" %}
+          historical {{ form.state }} ({{ form.year }}) record
+        {% elif result.baseline_source == "partial_historical" %}
+          {{ form.state }} ({{ form.year }}) record (with state-average fill for missing fields)
+        {% else %}
+          {{ form.state }} historical average weather baseline (for {{ form.year }})
+        {% endif %}
+        to test future climate impact on <strong>{{ form.crop }}</strong> yield.
+      </p>
+
+      <div class="preset-row">
+        <button type="button" class="btn-secondary preset-btn" data-temp="0" data-rain="0">Baseline (0&deg;C, 0%)</button>
+        <button type="button" class="btn-secondary preset-btn" data-temp="2.5" data-rain="-25">Heatwave (+2.5&deg;C, -25% rain)</button>
+        <button type="button" class="btn-secondary preset-btn" data-temp="3.5" data-rain="-45">Severe Drought (+3.5&deg;C, -45% rain)</button>
+        <button type="button" class="btn-secondary preset-btn" data-temp="1.5" data-rain="25">Warm &amp; Wet (+1.5&deg;C, +25% rain)</button>
+        <button type="button" class="btn-secondary preset-btn" data-temp="-1.5" data-rain="20">Cool &amp; Moist (-1.5&deg;C, +20% rain)</button>
+      </div>
+
+      <div class="cards-2" style="margin-bottom: 16px;">
+        <div class="slider-box">
+          <div class="slider-header">
+            <label for="whatif-temp" style="margin: 0;">Temperature Change (&Delta;T)</label>
+            <strong id="whatif-temp-label">{{ "%+.1f"|format(wi.delta_temp_c) }} &deg;C</strong>
+          </div>
+          <input id="whatif-temp" type="range" min="-5" max="5" step="0.5" value="{{ wi.delta_temp_c }}">
+          <div class="muted" style="margin-top: 6px;">
+            Baseline Max/Min: {{ wi.baseline_weather.avg_max_temp }}&deg;C / {{ wi.baseline_weather.avg_min_temp }}&deg;C
+            &rarr; Simulated: <strong id="sim-temp-readout">{{ wi.simulated_weather.avg_max_temp }}&deg;C / {{ wi.simulated_weather.avg_min_temp }}&deg;C</strong>
+          </div>
+        </div>
+
+        <div class="slider-box">
+          <div class="slider-header">
+            <label for="whatif-rain" style="margin: 0;">Annual Rainfall Change (&Delta;R)</label>
+            <strong id="whatif-rain-label">{{ "%+.0f"|format(wi.delta_rain_pct) }}%</strong>
+          </div>
+          <input id="whatif-rain" type="range" min="-50" max="100" step="5" value="{{ wi.delta_rain_pct }}">
+          <div class="muted" style="margin-top: 6px;">
+            Baseline Rainfall: {{ wi.baseline_weather.rainfall_annual }} mm
+            &rarr; Simulated: <strong id="sim-rain-readout">{{ wi.simulated_weather.rainfall_annual }} mm</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="cards" style="margin-bottom: 16px;">
+        <div class="card">
+          <div class="muted">Baseline climate yield</div>
+          <div class="big" id="wi-baseline-yield">{{ "%.3f"|format(wi.baseline_yield) }}</div>
+          <div>tonnes/hectare</div>
+        </div>
+        <div class="card card-highlight">
+          <div class="muted">Simulated what-if yield</div>
+          <div class="big" id="wi-sim-yield">{{ "%.3f"|format(wi.simulated_yield) }}</div>
+          <div>
+            <span id="wi-yield-badge" class="badge {% if wi.yield_delta > 0 %}badge-pos{% elif wi.yield_delta < 0 %}badge-neg{% else %}badge-neutral{% endif %}">
+              {{ "%+.3f"|format(wi.yield_delta) }} t/ha ({{ "%+.1f"|format(wi.yield_delta_pct) }}%)
+            </span>
+          </div>
+        </div>
+        <div class="card">
+          <div class="muted">Simulated total production</div>
+          <div class="big" id="wi-sim-prod">{{ "%.2f"|format(wi.simulated_production) }}</div>
+          <div id="wi-prod-delta" class="muted">Change: {{ "%+.2f"|format(wi.production_delta) }} tonnes</div>
+        </div>
+      </div>
+
+      <div class="cards" id="wi-model-cards">
+        {% for mname, mvals in wi.model_comparison.items() %}
+        <div class="card" data-model-card="{{ mname }}">
+          <strong>{{ mname }}</strong>
+          <div class="big" data-role="sim-val">{{ "%.3f"|format(mvals.simulated) }}</div>
+          <div class="muted" data-role="sim-delta">
+            Baseline: {{ "%.3f"|format(mvals.baseline) }} t/ha ({{ "%+.3f"|format(mvals.delta) }})
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+    {% endif %}
     {% endif %}
 
     <section class="panel">
@@ -182,6 +389,107 @@
         districtSelect.appendChild(option);
       });
     });
+
+    const tempSlider = document.getElementById("whatif-temp");
+    const rainSlider = document.getElementById("whatif-rain");
+    if (tempSlider && rainSlider) {
+      const formDeltaTemp = document.getElementById("form-delta-temp");
+      const formDeltaRain = document.getElementById("form-delta-rain");
+      const tempLabel = document.getElementById("whatif-temp-label");
+      const rainLabel = document.getElementById("whatif-rain-label");
+      const simTempReadout = document.getElementById("sim-temp-readout");
+      const simRainReadout = document.getElementById("sim-rain-readout");
+      const baseYieldEl = document.getElementById("wi-baseline-yield");
+      const simYieldEl = document.getElementById("wi-sim-yield");
+      const yieldBadgeEl = document.getElementById("wi-yield-badge");
+      const simProdEl = document.getElementById("wi-sim-prod");
+      const prodDeltaEl = document.getElementById("wi-prod-delta");
+
+      let debounceTimer = null;
+
+      function formatSigned(num, decimals) {
+        const prefix = num >= 0 ? "+" : "";
+        return prefix + num.toFixed(decimals);
+      }
+
+      async function runWhatIfSimulation() {
+        const dt = parseFloat(tempSlider.value);
+        const dr = parseFloat(rainSlider.value);
+        if (formDeltaTemp) formDeltaTemp.value = dt;
+        if (formDeltaRain) formDeltaRain.value = dr;
+        tempLabel.textContent = formatSigned(dt, 1) + " °C";
+        rainLabel.textContent = formatSigned(dr, 0) + "%";
+
+        const payload = {
+          state: stateSelect.value,
+          district: districtSelect.value,
+          crop: document.getElementById("crop").value,
+          season: document.getElementById("season").value,
+          year: document.getElementById("year").value,
+          area: document.getElementById("area").value,
+          delta_temp: dt,
+          delta_rain: dr,
+        };
+
+        try {
+          const resp = await fetch("/api/what-if", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (!resp.ok) return;
+          const data = await resp.json();
+
+          simTempReadout.textContent = data.simulated_weather.avg_max_temp + "°C / " + data.simulated_weather.avg_min_temp + "°C";
+          simRainReadout.textContent = data.simulated_weather.rainfall_annual + " mm";
+          baseYieldEl.textContent = data.baseline_yield.toFixed(3);
+          simYieldEl.textContent = data.simulated_yield.toFixed(3);
+          yieldBadgeEl.textContent = formatSigned(data.yield_delta, 3) + " t/ha (" + formatSigned(data.yield_delta_pct, 1) + "%)";
+          yieldBadgeEl.className = "badge " + (data.yield_delta > 0 ? "badge-pos" : (data.yield_delta < 0 ? "badge-neg" : "badge-neutral"));
+          simProdEl.textContent = data.simulated_production.toFixed(2);
+          prodDeltaEl.textContent = "Change: " + formatSigned(data.production_delta, 2) + " tonnes";
+
+          Object.keys(data.model_comparison || {}).forEach(function (mname) {
+            const card = document.querySelector('[data-model-card="' + mname + '"]');
+            if (!card) return;
+            const m = data.model_comparison[mname];
+            card.querySelector('[data-role="sim-val"]').textContent = m.simulated.toFixed(3);
+            card.querySelector('[data-role="sim-delta"]').textContent =
+              "Baseline: " + m.baseline.toFixed(3) + " t/ha (" + formatSigned(m.delta, 3) + ")";
+          });
+        } catch (err) {
+          console.error("What-If update failed:", err);
+        }
+      }
+
+      function scheduleWhatIf() {
+        tempLabel.textContent = formatSigned(parseFloat(tempSlider.value), 1) + " °C";
+        rainLabel.textContent = formatSigned(parseFloat(rainSlider.value), 0) + "%";
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(runWhatIfSimulation, 120);
+      }
+
+      tempSlider.addEventListener("input", scheduleWhatIf);
+      rainSlider.addEventListener("input", scheduleWhatIf);
+
+      document.querySelectorAll(".preset-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          tempSlider.value = btn.getAttribute("data-temp");
+          rainSlider.value = btn.getAttribute("data-rain");
+          runWhatIfSimulation();
+        });
+      });
+
+      const applyOptBtn = document.getElementById("apply-optimal-btn");
+      if (applyOptBtn) {
+        applyOptBtn.addEventListener("click", function () {
+          tempSlider.value = applyOptBtn.getAttribute("data-delta-temp");
+          rainSlider.value = applyOptBtn.getAttribute("data-delta-rain");
+          runWhatIfSimulation();
+          document.getElementById("climate-what-if-panel").scrollIntoView({ behavior: "smooth" });
+        });
+      }
+    }
   </script>
 </body>
 </html>

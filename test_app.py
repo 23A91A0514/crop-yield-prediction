@@ -7,6 +7,7 @@ sys.path.insert(0, str(ROOT))
 
 import app
 import predict_helper
+from soil_profiles import CROP_SOIL_PROFILES, get_soil_profile
 
 
 class TestCropYieldApp(unittest.TestCase):
@@ -127,6 +128,98 @@ class TestCropYieldApp(unittest.TestCase):
         html = response.get_data(as_text=True)
         self.assertIn("Area must be greater than zero.", html)
         print("[Test] POST / with invalid area triggered validation error correctly.")
+
+    def test_best_conditions_and_soil_coverage(self):
+        """Test best-yield conditions optimizer and explicit soil profile coverage for all 37 crops."""
+        for crop in app.META["crops"]:
+            self.assertIn(crop, CROP_SOIL_PROFILES)
+            profile = get_soil_profile(crop)
+            self.assertIn("ph_range", profile)
+            self.assertIn("nitrogen_kg_ha", profile)
+
+        best = predict_helper.get_best_yield_conditions("Andhra Pradesh", "Rice", "Kharif", 2018, 4.0)
+        self.assertGreaterEqual(best["optimal_yield"], best["current_yield"])
+        self.assertIn("optimal_avg_max_c", best["temperature"])
+        self.assertIn("optimal_annual_mm", best["rainfall"])
+        self.assertIn("best_season", best["season"])
+        self.assertIn("soil_type", best["soil"])
+        print(
+            f"[Test] Best Rice conditions: {best['optimal_yield']:.3f} t/ha at "
+            f"{best['temperature']['optimal_avg_max_c']}°C max, "
+            f"{best['rainfall']['optimal_annual_mm']} mm rain, pH {best['soil']['ph_range']}"
+        )
+
+    def test_what_if_helper_and_api(self):
+        """Test Climate What-If simulation helper, HTML rendering, and /api/what-if endpoint."""
+        baseline = predict_helper.simulate_climate_scenario(
+            "Andhra Pradesh", "Rice", "Kharif", 2018, 4.0, delta_temp_c=0.0, delta_rain_pct=0.0
+        )
+        self.assertEqual(baseline["yield_delta"], 0.0)
+        self.assertIn("model_comparison", baseline)
+
+        shifted = predict_helper.simulate_climate_scenario(
+            "Andhra Pradesh", "Rice", "Kharif", 2018, 4.0, delta_temp_c=2.5, delta_rain_pct=-25.0
+        )
+        self.assertAlmostEqual(
+            shifted["simulated_weather"]["avg_max_temp"],
+            round(baseline["baseline_weather"]["avg_max_temp"] + 2.5, 1),
+            places=1,
+        )
+
+        # Verify POST / renders both new panels even on future year (2025)
+        html_resp = self.client.post(
+            "/",
+            data={
+                "state": "Andhra Pradesh",
+                "district": "Dr. B.R. Ambedkar Konaseema",
+                "crop": "Rice",
+                "season": "Kharif",
+                "year": "2025",
+                "area": "4.0",
+            },
+        )
+        self.assertEqual(html_resp.status_code, 200)
+        html = html_resp.get_data(as_text=True)
+        self.assertIn("Best Conditions for Maximum Yield", html)
+        self.assertIn("Climate What-If Tool", html)
+        self.assertIn("Optimal Soil Physical", html)
+
+        # Verify /api/what-if JSON endpoint
+        api_resp = self.client.post(
+            "/api/what-if",
+            json={
+                "state": "Andhra Pradesh",
+                "district": "Dr. B.R. Ambedkar Konaseema",
+                "crop": "Rice",
+                "season": "Kharif",
+                "year": "2022",
+                "area": "4.0",
+                "delta_temp": 2.0,
+                "delta_rain": -20.0,
+            },
+        )
+        self.assertEqual(api_resp.status_code, 200)
+        data = api_resp.get_json()
+        self.assertIn("simulated_yield", data)
+        self.assertIn("model_comparison", data)
+        self.assertEqual(data["delta_temp_c"], 2.0)
+
+        # Verify validation error on out-of-range delta
+        bad_resp = self.client.post(
+            "/api/what-if",
+            json={
+                "state": "Andhra Pradesh",
+                "crop": "Rice",
+                "season": "Kharif",
+                "year": "2022",
+                "area": "4.0",
+                "delta_temp": 25.0,
+                "delta_rain": 0.0,
+            },
+        )
+        self.assertEqual(bad_resp.status_code, 400)
+        self.assertIn("error", bad_resp.get_json())
+        print("[Test] Climate What-If API and HTML panels verified.")
 
 
 if __name__ == "__main__":

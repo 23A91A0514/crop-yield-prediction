@@ -3,7 +3,14 @@ import os
 import json
 import joblib
 import pandas as pd
-from flask import Flask, render_template, request
+from flask import Flask, jsonify, render_template, request
+
+from climate_advisor import (
+    compute_weather_medians,
+    find_best_yield_conditions,
+    resolve_weather_context,
+    simulate_what_if,
+)
 
 # Compatibility patch for unpickling gradient boosting models across sklearn versions
 try:
@@ -33,6 +40,10 @@ if os.path.exists(WEATHER_PATH):
     WEATHER["Crop_Year"] = pd.to_numeric(WEATHER["Crop_Year"], errors="coerce")
 else:
     WEATHER = pd.DataFrame(columns=["State_Name", "Crop_Year"] + META.get("weather_features", []))
+
+GLOBAL_WEATHER_MEDIANS, STATE_WEATHER_MEDIANS = compute_weather_medians(
+    WEATHER, META.get("weather_features", [])
+)
 
 # Load all trained pipeline models using robust absolute paths
 MODELS = {
@@ -70,6 +81,69 @@ meta_best_key = str(META.get("best_model", "xgboost")).lower().replace("_", " ")
 selected_model = MODEL_NAME_MAP.get(meta_best_key, "XGBoost")
 
 
+def _parse_and_validate_inputs(payload):
+    """Validate crop prediction inputs and resolve historical + simulation weather baselines."""
+    state = payload.get("state", "")
+    district = payload.get("district", "")
+    crop = payload.get("crop", "")
+    season = payload.get("season", "")
+    year = int(payload.get("year", ""))
+    area = float(payload.get("area", ""))
+
+    if state not in META["states"]:
+        raise ValueError("Please select a valid state.")
+
+    districts_for_state = META.get("districts_by_state", {}).get(state, districts)
+    if district and districts_for_state and district not in districts_for_state:
+        raise ValueError("Please select a valid district for the selected state.")
+
+    if crop not in META["crops"]:
+        raise ValueError("Please select a valid crop from the list.")
+    if season not in META["seasons"]:
+        raise ValueError("Please select a valid season.")
+    if area <= 0:
+        raise ValueError("Area must be greater than zero.")
+    if year < 1960 or year > 2035:
+        raise ValueError("Enter a year between 1960 and 2035.")
+
+    state_norm = str(state).strip().title()
+    exact_weather, sim_weather, weather_found, baseline_source = resolve_weather_context(
+        WEATHER,
+        META["weather_features"],
+        state_norm,
+        year,
+        GLOBAL_WEATHER_MEDIANS,
+        STATE_WEATHER_MEDIANS,
+    )
+
+    base_row = {
+        "State_Name": state_norm,
+        "Crop": str(crop).strip().title(),
+        "Season": str(season).strip().title(),
+        "Crop_Year": year,
+        "Area": area,
+    }
+    return base_row, exact_weather, sim_weather, weather_found, baseline_source
+
+
+def _parse_climate_deltas(payload):
+    """Parse and bound-check temperature (°C) and rainfall (%) what-if deltas."""
+    try:
+        delta_temp = float(payload.get("delta_temp", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        raise ValueError("Temperature adjustment must be a valid number.")
+    try:
+        delta_rain = float(payload.get("delta_rain", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        raise ValueError("Rainfall adjustment must be a valid number.")
+
+    if delta_temp < -10.0 or delta_temp > 10.0:
+        raise ValueError("Temperature adjustment must be between -10°C and +10°C.")
+    if delta_rain < -90.0 or delta_rain > 200.0:
+        raise ValueError("Rainfall adjustment must be between -90% and +200%.")
+    return delta_temp, delta_rain
+
+
 @app.route("/", methods=["GET", "POST"])
 def index():
     result = None
@@ -81,56 +155,17 @@ def index():
         "season": "Kharif",
         "year": "2022",
         "area": "1",
+        "delta_temp": "0",
+        "delta_rain": "0",
     }
 
     if request.method == "POST":
-        form = {key: request.form.get(key, "") for key in form}
+        form = {key: request.form.get(key, form[key]) for key in form}
         try:
-            state = form["state"]
-            district = form["district"]
-            crop = form["crop"]
-            season = form["season"]
-            year = int(form["year"])
-            area = float(form["area"])
+            base_row, exact_weather, sim_weather, weather_found, baseline_source = _parse_and_validate_inputs(form)
+            delta_temp, delta_rain = _parse_climate_deltas(form)
 
-            if state not in META["states"]:
-                raise ValueError("Please select a valid state.")
-
-            districts_for_state = META.get("districts_by_state", {}).get(state, districts)
-            if district and districts_for_state and district not in districts_for_state:
-                raise ValueError("Please select a valid district for the selected state.")
-
-            if crop not in META["crops"]:
-                raise ValueError("Please select a valid crop from the list.")
-            if season not in META["seasons"]:
-                raise ValueError("Please select a valid season.")
-            if area <= 0:
-                raise ValueError("Area must be greater than zero.")
-            if year < 1960 or year > 2035:
-                raise ValueError("Enter a year between 1960 and 2035.")
-
-            # Automatic weather lookup:
-            # Query state_year_weather_lookup for historical weather features
-            state_norm = str(state).strip().title()
-            match = WEATHER[
-                (WEATHER["State_Name"] == state_norm) &
-                (WEATHER["Crop_Year"] == year)
-            ]
-            weather_found = not match.empty
-            weather_dict = {}
-            for col in META["weather_features"]:
-                val = match.iloc[0][col] if weather_found and pd.notna(match.iloc[0][col]) else float("nan")
-                weather_dict[col] = float(val)
-
-            # Construct feature row according to trained pipeline schema
-            row = {
-                "State_Name": state_norm,
-                "Crop": str(crop).strip().title(),
-                "Season": str(season).strip().title(),
-                "Crop_Year": year,
-                "Area": area,
-                **weather_dict
-            }
+            row = {**base_row, **exact_weather}
             X = pd.DataFrame([row], columns=META["feature_columns"])
 
             # Compute predictions across all trained models
@@ -139,15 +174,35 @@ def index():
                 for name, model in MODELS.items()
             }
 
-            # Optional weather highlights for UI display
+            # Weather highlights for UI display
             weather_summary = None
             if weather_found:
                 weather_summary = {
-                    "avg_max_temp": round(weather_dict["temp_avg_maximum_temperature"], 1) if pd.notna(weather_dict.get("temp_avg_maximum_temperature")) else None,
-                    "avg_min_temp": round(weather_dict["temp_avg_minimum_temperature"], 1) if pd.notna(weather_dict.get("temp_avg_minimum_temperature")) else None,
-                    "rainfall_annual": round(weather_dict["rainfall_actual_year_sum"], 1) if pd.notna(weather_dict.get("rainfall_actual_year_sum")) else None,
+                    "avg_max_temp": round(exact_weather["temp_avg_maximum_temperature"], 1) if pd.notna(exact_weather.get("temp_avg_maximum_temperature")) else None,
+                    "avg_min_temp": round(exact_weather["temp_avg_minimum_temperature"], 1) if pd.notna(exact_weather.get("temp_avg_minimum_temperature")) else None,
+                    "rainfall_annual": round(exact_weather["rainfall_actual_year_sum"], 1) if pd.notna(exact_weather.get("rainfall_actual_year_sum")) else None,
                 }
 
+            what_if = simulate_what_if(
+                MODELS,
+                selected_model,
+                base_row,
+                sim_weather,
+                META["feature_columns"],
+                delta_temp_c=delta_temp,
+                delta_rain_pct=delta_rain,
+            )
+
+            best_conditions = find_best_yield_conditions(
+                MODELS[selected_model],
+                base_row,
+                sim_weather,
+                META["feature_columns"],
+                META.get("seasons", []),
+                current_yield=what_if["baseline_yield"],
+            )
+
+            area = base_row["Area"]
             result = {
                 "predictions": predictions,
                 "selected": selected_model,
@@ -155,7 +210,10 @@ def index():
                 "production": predictions[selected_model] * area,
                 "area": area,
                 "weather_found": weather_found,
+                "baseline_source": baseline_source,
                 "weather_summary": weather_summary,
+                "what_if": what_if,
+                "best_conditions": best_conditions,
             }
         except Exception as exc:
             error = str(exc)
@@ -175,6 +233,28 @@ def index():
         comparison_rows=comparison_rows,
         selected_model=selected_model,
     )
+
+
+@app.route("/api/what-if", methods=["POST"])
+def api_what_if():
+    payload = request.get_json(silent=True) or request.form.to_dict()
+    try:
+        base_row, _, sim_weather, _, baseline_source = _parse_and_validate_inputs(payload)
+        delta_temp, delta_rain = _parse_climate_deltas(payload)
+        what_if = simulate_what_if(
+            MODELS,
+            selected_model,
+            base_row,
+            sim_weather,
+            META["feature_columns"],
+            delta_temp_c=delta_temp,
+            delta_rain_pct=delta_rain,
+        )
+        what_if["baseline_source"] = baseline_source
+        what_if["selected_model"] = selected_model
+        return jsonify(what_if)
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 400
 
 
 if __name__ == "__main__":

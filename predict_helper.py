@@ -5,6 +5,13 @@ import json
 import joblib
 import pandas as pd
 
+from climate_advisor import (
+    compute_weather_medians,
+    find_best_yield_conditions,
+    resolve_weather_context,
+    simulate_what_if,
+)
+
 # Compatibility patch for unpickling gradient boosting across sklearn versions
 try:
     import sklearn._loss._loss
@@ -27,6 +34,10 @@ if WEATHER_FILE.exists():
     WEATHER["Crop_Year"] = pd.to_numeric(WEATHER["Crop_Year"], errors="coerce")
 else:
     WEATHER = pd.DataFrame(columns=["State_Name", "Crop_Year"] + META.get("weather_features", []))
+
+GLOBAL_WEATHER_MEDIANS, STATE_WEATHER_MEDIANS = compute_weather_medians(
+    WEATHER, META.get("weather_features", [])
+)
 
 
 def get_weather_features(state, year):
@@ -75,8 +86,55 @@ def build_feature_dataframe(state, crop, season, year, area):
 
 def predict_yield(state, crop, season, year, area):
     """
-    Predict crop yield (tonnes/ha) using the best trained model (Random Forest).
+    Predict crop yield (tonnes/ha) using the best trained model.
     Automatically fetches weather features based on state and year.
     """
     X, _, _ = build_feature_dataframe(state, crop, season, year, area)
     return float(MODEL.predict(X)[0])
+
+
+def simulate_climate_scenario(state, crop, season, year, area, delta_temp_c=0.0, delta_rain_pct=0.0):
+    """Run Climate What-If yield simulation for temperature (°C) and rainfall (%) changes."""
+    state_norm = str(state).strip().title()
+    _, sim_weather, _, _ = resolve_weather_context(
+        WEATHER, META["weather_features"], state_norm, year, GLOBAL_WEATHER_MEDIANS, STATE_WEATHER_MEDIANS
+    )
+    base_row = {
+        "State_Name": state_norm,
+        "Crop": str(crop).strip().title(),
+        "Season": str(season).strip().title(),
+        "Crop_Year": int(year),
+        "Area": float(area),
+    }
+    model_label = str(META.get("best_model", "xgboost")).replace("_", " ").title()
+    return simulate_what_if(
+        {model_label: MODEL},
+        model_label,
+        base_row,
+        sim_weather,
+        META["feature_columns"],
+        delta_temp_c=delta_temp_c,
+        delta_rain_pct=delta_rain_pct,
+    )
+
+
+def get_best_yield_conditions(state, crop, season, year, area):
+    """Find optimal climate (ML-searched) and soil (agronomic reference) conditions for peak yield."""
+    state_norm = str(state).strip().title()
+    _, sim_weather, _, _ = resolve_weather_context(
+        WEATHER, META["weather_features"], state_norm, year, GLOBAL_WEATHER_MEDIANS, STATE_WEATHER_MEDIANS
+    )
+    base_row = {
+        "State_Name": state_norm,
+        "Crop": str(crop).strip().title(),
+        "Season": str(season).strip().title(),
+        "Crop_Year": int(year),
+        "Area": float(area),
+    }
+    return find_best_yield_conditions(
+        MODEL,
+        base_row,
+        sim_weather,
+        META["feature_columns"],
+        META.get("seasons", []),
+    )
