@@ -5,6 +5,8 @@ import joblib
 import pandas as pd
 from flask import Flask, jsonify, render_template, request
 
+from explainable_ai import local_explanation, global_explanation
+
 from climate_advisor import (
     compute_weather_medians,
     find_best_yield_conditions,
@@ -215,6 +217,19 @@ def index():
                 "what_if": what_if,
                 "best_conditions": best_conditions,
             }
+
+            # Explainable AI integration (original yield prediction)
+            try:
+                model = MODELS[selected_model]
+                local_xai = local_explanation(model, X)
+                global_xai = global_explanation(
+                    model, tuple(META["feature_columns"])
+                )
+                result["xai"] = {**local_xai, **global_xai}
+            except Exception as xai_error:
+                result["xai"] = None
+                result["xai_error"] = str(xai_error)
+                app.logger.exception("SHAP explanation failed")
         except Exception as exc:
             error = str(exc)
 
