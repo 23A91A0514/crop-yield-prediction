@@ -48,6 +48,15 @@
     .weather-box-imputed { background: #fdfaf2; border: 1px solid #f2e2be; padding: 14px; border-radius: 8px; margin-bottom: 18px; }
     @media (max-width: 820px) { .cards-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (max-width: 650px) { body { padding: 12px; } .grid, .cards, .cards-2, .cards-4 { grid-template-columns: 1fr; } .panel { padding: 16px; } }
+
+    .feature-nav { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; margin-top: 14px; background: #edf5ef; border: 1px solid #cbd7cf; border-radius: 12px; box-shadow: 0 3px 10px #174d3710; }
+    .feature-nav button { flex: 1 1 auto; margin: 0; background: transparent; color: #174d37; padding: 12px 10px; font-size: .92rem; }
+    .feature-nav button:hover { background: #dceee2; }
+    .feature-nav button[aria-pressed="true"] { background: #174d37; color: white; }
+    [data-view][hidden] { display: none !important; }
+    .feature-nav button:focus-visible { outline: 3px solid #80b99a; outline-offset: 2px; }
+    .result-context { margin-top: 14px; padding: 10px 14px; background: #e8f1eb; border-radius: 8px; color: #174d37; font-size: .9rem; }
+    @media (max-width: 650px) { .feature-nav button { flex: 1 1 42%; font-size: .82rem; padding: 9px 6px; } }
   </style>
 </head>
 <body>
@@ -56,8 +65,19 @@
       <h1>Crop Yield Prediction</h1>
       <div class="muted">All-India Crop Yield Prediction (37 Crops) · Automatic historical weather lookup · Machine learning estimates in tonnes per hectare</div>
     </header>
+    <nav class="feature-nav" aria-label="Dashboard features">
+      <button type="button" data-tab="prediction" aria-pressed="true">Prediction</button>
+      <button type="button" data-tab="xai" aria-pressed="false">Explainable AI</button>
+      <button type="button" data-tab="optimal" aria-pressed="false">Optimal Conditions</button>
+      <button type="button" data-tab="climate" aria-pressed="false">Climate Simulator</button>
+      <button type="button" data-tab="evaluation" aria-pressed="false">Model Evaluation</button>
+    </nav>
+    {% if result %}
+    <div class="result-context">Current prediction: <strong>{{ form.crop }} · {{ form.state }} · {{ form.season }} · {{ form.year }}</strong> | {{ "%.3f"|format(result.yield) }} t/ha</div>
+    {% endif %}
 
-    <section class="panel">
+
+    <section class="panel" data-view="prediction">
       <h2>Enter crop details</h2>
       <form method="post">
         <div class="grid">
@@ -112,7 +132,7 @@
     </section>
 
     {% if result %}
-    <section class="panel">
+    <section class="panel" data-view="prediction">
       <h2>Prediction results</h2>
 
       {% if result.weather_found and result.weather_summary %}
@@ -155,9 +175,42 @@
       <p class="muted">Estimates powered by machine-learning models trained with automatic historical weather features (temperature and rainfall).</p>
     </section>
 
+    {% if result.xai %}
+    <section class="panel" id="explainable-ai-panel" data-view="xai">
+      <h2>Explainable AI — Grouped SHAP</h2>
+      <p class="muted">Explains the original prediction from {{ result.selected }} for {{ form.crop }} in {{ form.state }}, not the climate what-if scenario. SHAP contributions are on the model's log(1 + yield) scale, not tonnes per hectare or percentages.</p>
+      <h3>1. Individual Prediction Explanation</h3>
+      <img style="width:100%; height:auto; display:block;" src="data:image/png;base64,{{ result.xai.waterfall }}" alt="Grouped SHAP waterfall plot">
+      <p class="muted">Positive contributions raise the model output relative to its baseline; negative contributions lower it.</p>
+      <h3>2. Top Contributing Features</h3>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Feature</th><th>SHAP contribution</th><th>Effect on prediction</th></tr></thead>
+          <tbody>
+            {% for item in result.xai.contributions %}
+            <tr>
+              <td>{{ item.feature }}</td>
+              <td>{{ "%+.4f"|format(item.value) }}</td>
+              <td><span class="badge {% if item.value > 0 %}badge-pos{% elif item.value < 0 %}badge-neg{% else %}badge-neutral{% endif %}">{{ item.effect }}</span></td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <h3>3. Global Feature Importance</h3>
+      <p class="muted">Mean absolute grouped SHAP contributions across {{ result.xai.sample_size }} sampled historical records. Larger values indicate greater influence on model output, not causal effects.</p>
+      <img style="width:100%; height:auto; display:block;" src="data:image/png;base64,{{ result.xai.importance }}" alt="Global grouped SHAP feature importance chart">
+    </section>
+    {% else %}
+    <section class="panel" id="explainable-ai-panel" data-view="xai">
+      <h2>Explainable AI</h2>
+      <p class="muted">The explanation is temporarily unavailable. Prediction results remain available. Check the server log for details.</p>
+    </section>
+    {% endif %}
+
     {% if result.best_conditions %}
     {% set bc = result.best_conditions %}
-    <section class="panel" id="best-conditions-panel">
+    <section class="panel" id="best-conditions-panel" data-view="optimal">
       <h2>Best Conditions for Maximum Yield — {{ form.crop }} ({{ form.state }})</h2>
       <p class="muted">
         Optimal climate targets found by searching agro-climatic combinations using the trained <strong>{{ result.selected }}</strong> model, paired with crop-specific agronomic soil standards.
@@ -256,11 +309,13 @@
         </span>
       </div>
     </section>
+    {% else %}
+    <section class="panel" data-view="optimal"><h2>Optimal Conditions</h2><p class="muted">This feature is unavailable for the current prediction.</p></section>
     {% endif %}
 
     {% if result.what_if %}
     {% set wi = result.what_if %}
-    <section class="panel" id="climate-what-if-panel">
+    <section class="panel" id="climate-what-if-panel" data-view="climate">
       <h2>Climate What-If Tool — Rainfall &amp; Temperature Scenario Simulator</h2>
       <p class="muted">
         Adjust temperature (&Delta;T) and annual rainfall (&Delta;R) relative to the
@@ -342,10 +397,18 @@
         {% endfor %}
       </div>
     </section>
+    {% else %}
+    <section class="panel" data-view="climate"><h2>Climate Simulator</h2><p class="muted">This feature is unavailable for the current prediction.</p></section>
     {% endif %}
     {% endif %}
 
-    <section class="panel">
+
+    {% if not result %}
+    <section class="panel" data-view="xai"><h2>Explainable AI</h2><p class="muted">Generate a crop yield prediction first to view this feature.</p><button type="button" data-open="prediction">Go to Prediction</button></section>
+    <section class="panel" data-view="optimal"><h2>Optimal Conditions</h2><p class="muted">Generate a crop yield prediction first to view this feature.</p><button type="button" data-open="prediction">Go to Prediction</button></section>
+    <section class="panel" data-view="climate"><h2>Climate Simulator</h2><p class="muted">Generate a crop yield prediction first to view this feature.</p><button type="button" data-open="prediction">Go to Prediction</button></section>
+    {% endif %}
+    <section class="panel" data-view="evaluation">
       <h2>Model evaluation dashboard</h2>
       <p class="muted">Validation metrics from model_comparison.csv. Lower MAE/RMSE and higher R² generally indicate better performance.</p>
       {% if comparison_rows %}
@@ -373,8 +436,20 @@
     </section>
   </div>
 
+  <script id="district-data" type="application/json">{{ meta.districts_by_state | tojson }}</script>
   <script>
-    const districtsByState = {{ meta.districts_by_state | tojson }};
+
+    const navButtons = Array.from(document.querySelectorAll('[data-tab]'));
+    const featurePanels = Array.from(document.querySelectorAll('[data-view]'));
+    function openFeature(view, scroll = true) {
+      navButtons.forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.tab === view)));
+      featurePanels.forEach(panel => { panel.hidden = panel.dataset.view !== view; });
+      if (scroll) window.scrollTo({top: 0, behavior: 'smooth'});
+    }
+    navButtons.forEach(btn => btn.addEventListener('click', () => openFeature(btn.dataset.tab)));
+    document.querySelectorAll('[data-open]').forEach(btn => btn.addEventListener('click', () => openFeature(btn.dataset.open)));
+    openFeature('prediction', false);
+    const districtsByState = JSON.parse(document.getElementById("district-data").textContent);
     const stateSelect = document.getElementById("state");
     const districtSelect = document.getElementById("district");
     stateSelect.addEventListener("change", function () {
@@ -390,6 +465,7 @@
       });
     });
 
+    const submittedInputs = Object.fromEntries(['state','district','crop','season','year','area'].map(key => [key, document.getElementById(key).value]));
     const tempSlider = document.getElementById("whatif-temp");
     const rainSlider = document.getElementById("whatif-rain");
     if (tempSlider && rainSlider) {
@@ -421,12 +497,7 @@
         rainLabel.textContent = formatSigned(dr, 0) + "%";
 
         const payload = {
-          state: stateSelect.value,
-          district: districtSelect.value,
-          crop: document.getElementById("crop").value,
-          season: document.getElementById("season").value,
-          year: document.getElementById("year").value,
-          area: document.getElementById("area").value,
+          ...submittedInputs,
           delta_temp: dt,
           delta_rain: dr,
         };
@@ -486,7 +557,7 @@
           tempSlider.value = applyOptBtn.getAttribute("data-delta-temp");
           rainSlider.value = applyOptBtn.getAttribute("data-delta-rain");
           runWhatIfSimulation();
-          document.getElementById("climate-what-if-panel").scrollIntoView({ behavior: "smooth" });
+          openFeature('climate');
         });
       }
     }
